@@ -1,4 +1,4 @@
-# AgentTeams k3s 清单（由 upstream chart helm/agentteams 1.1.1 渲染，镜像统一 tag v1.3.1）
+# AgentTeams k3s 清单（由 upstream chart helm/agentteams 1.1.1 渲染，核心镜像 tag v1.3.1，Dashboard 镜像单独用 v1.4.6-unified（内置 /dashboard 基础路径））
 # 配套的 CRD 在 crds.yaml（ArgoCD 以 sync-wave -1 先建 CRD，再建本文件资源）。
 # 用法：ArgoCD 应用 agentteams 指向 dev/agentteams 目录，directory.include: "*.yaml"；
 #       或手工 kubectl apply -f dev/agentteams/crds.yaml && kubectl apply -f dev/agentteams/k3s.yaml
@@ -1906,7 +1906,7 @@ spec:
       automountServiceAccountToken: false
       containers:
       - name: dashboard
-        image: higress-registry.cn-hangzhou.cr.aliyuncs.com/agentteams/agentteams-dashboard:v1.3.1
+        image: higress-registry.cn-hangzhou.cr.aliyuncs.com/agentteams/agentteams-dashboard:v1.4.6-unified
         imagePullPolicy: IfNotPresent
         securityContext:
           runAsNonRoot: true
