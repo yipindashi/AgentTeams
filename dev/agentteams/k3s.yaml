@@ -1,0 +1,2172 @@
+# AgentTeams k3s 清单（由 upstream chart helm/agentteams 1.1.1 渲染，镜像统一 tag v1.3.1）
+# 配套的 CRD 在 crds.yaml（ArgoCD 以 sync-wave -1 先建 CRD，再建本文件资源）。
+# 用法：ArgoCD 应用 agentteams 指向 dev/agentteams 目录，directory.include: "*.yaml"；
+#       或手工 kubectl apply -f dev/agentteams/crds.yaml && kubectl apply -f dev/agentteams/k3s.yaml
+# 镜像：higress-registry.cn-hangzhou.cr.aliyuncs.com 下的 agentteams/* 与 higress/*（公网直链，无需拉取凭证）
+# 入口：Higress 网关 NodePort 30080（gateway.publicURL = http://10.20.30.1:30080）
+#       Dashboard：http://10.20.30.1:30080/dashboard/
+# 依赖 3 个在命名空间 agentteams-system 里用 kubectl 预建的 Secret（不在本文件，也不入库）：
+#   agentteams-runtime-env：AGENTTEAMS_REGISTRATION_TOKEN、AGENTTEAMS_MATRIX_REGISTRATION_TOKEN、
+#     AGENTTEAMS_ADMIN_USER、AGENTTEAMS_ADMIN_PASSWORD、AGENTTEAMS_LLM_API_KEY（可留空）、
+#     AGENTTEAMS_LLM_PROVIDER、AGENTTEAMS_DEFAULT_MODEL、AGENTTEAMS_MATRIX_APPSERVICE_ENABLED、
+#     AGENTTEAMS_MATRIX_APPSERVICE_AS_TOKEN、AGENTTEAMS_MATRIX_APPSERVICE_HS_TOKEN
+#   agentteams-minio：MINIO_ROOT_USER、MINIO_ROOT_PASSWORD
+#   agentteams-dashboard：DASHBOARD_SESSION_SECRET（64 位十六进制随机串）
+# 已剔除 Helm 生命周期 hook 资源（pre-delete 的 uninstall-cleanup、pre-upgrade 的 copaw-gate）。
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: agentteams-system
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: higress-console
+  namespace: agentteams-system
+  labels:
+    helm.sh/chart: higress-console-2.2.8
+    app.kubernetes.io/name: higress-console
+    app.kubernetes.io/instance: agentteams
+    app.kubernetes.io/version: 2.2.8
+    app.kubernetes.io/managed-by: Helm
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: higress-console-promtail
+  namespace: agentteams-system
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: higress-controller
+  namespace: agentteams-system
+  labels:
+    helm.sh/chart: higress-core-2.2.8
+    app: higress-controller
+    higress: higress-controller
+    app.kubernetes.io/version: 2.2.8
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/name: higress-controller
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: higress-gateway
+  namespace: agentteams-system
+  labels:
+    helm.sh/chart: higress-core-2.2.8
+    app: higress-gateway
+    higress: agentteams-system-higress-gateway
+    app.kubernetes.io/version: 2.2.8
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/name: higress-gateway
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: agentteams-controller
+  namespace: agentteams-system
+  labels:
+    helm.sh/chart: agentteams-1.1.1
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/version: 1.1.1
+    app.kubernetes.io/name: agentteams
+    app.kubernetes.io/instance: agentteams
+    app.kubernetes.io/component: controller
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: higress-console
+  namespace: agentteams-system
+type: Opaque
+data: {}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: higress-console
+  namespace: agentteams-system
+  labels:
+    helm.sh/chart: higress-console-2.2.8
+    app.kubernetes.io/name: higress-console
+    app.kubernetes.io/instance: agentteams
+    app.kubernetes.io/version: 2.2.8
+    app.kubernetes.io/managed-by: Helm
+data:
+  login.prompt: ''
+  chat.enabled: 'false'
+  chat.endpoint: ''
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: higress-config
+  namespace: agentteams-system
+  labels:
+    helm.sh/chart: higress-core-2.2.8
+    app: higress-gateway
+    higress: agentteams-system-higress-gateway
+    app.kubernetes.io/version: 2.2.8
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/name: higress-gateway
+data:
+  higress: "downstream:\n  connectionBufferLimits: 32768\n  http2:\n    initialConnectionWindowSize: 1048576\n    initialStreamWindowSize: 65535\n    maxConcurrentStreams: 100\n  idleTimeout: 180\n  maxRequestHeadersKb: 60\n  routeTimeout: 0\ngzip:\n  chunkSize: 4096\n  compressionLevel: BEST_COMPRESSION\n  compressionStrategy: DEFAULT_STRATEGY\n  contentType:\n  - text/html\n  - text/css\n  - text/plain\n  - text/xml\n  - application/json\n  - application/javascript\n  - application/xhtml+xml\n  - image/svg+xml\n  disableOnEtagHeader: true\n  enable: true\n  memoryLevel: 5\n  minContentLength: 1024\n  windowBits: 12\nupstream:\n  connectionBufferLimits: 10485760\n  idleTimeout: 10"
+  meshNetworks: 'networks: {}'
+  mesh: "accessLogEncoding: TEXT\naccessLogFile: /dev/stdout\naccessLogFormat: '{\"ai_log\":\"%FILTER_STATE(wasm.ai_log:PLAIN)%\",\"authority\":\"%REQ(X-ENVOY-ORIGINAL-HOST?:AUTHORITY)%\",\"bytes_received\":\"%BYTES_RECEIVED%\",\"bytes_sent\":\"%BYTES_SENT%\",\"downstream_local_address\":\"%DOWNSTREAM_LOCAL_ADDRESS%\",\"downstream_remote_address\":\"%DOWNSTREAM_REMOTE_ADDRESS%\",\"duration\":\"%DURATION%\",\"istio_policy_status\":\"%DYNAMIC_METADATA(istio.mixer:status)%\",\"method\":\"%REQ(:METHOD)%\",\"path\":\"%REQ(X-ENVOY-ORIGINAL-PATH?:PATH)%\",\"protocol\":\"%PROTOCOL%\",\"request_id\":\"%REQ(X-REQUEST-ID)%\",\"requested_server_name\":\"%REQUESTED_SERVER_NAME%\",\"response_code\":\"%RESPONSE_CODE%\",\"response_flags\":\"%RESPONSE_FLAGS%\",\"route_name\":\"%ROUTE_NAME%\",\"start_time\":\"%START_TIME%\",\"trace_id\":\"%REQ(X-B3-TRACEID)%\",\"upstream_cluster\":\"%UPSTREAM_CLUSTER%\",\"upstream_host\":\"%UPSTREAM_HOST%\",\"upstream_local_address\":\"%UPSTREAM_LOCAL_ADDRESS%\",\"upstream_service_time\"\
+    :\"%RESP(X-ENVOY-UPSTREAM-SERVICE-TIME)%\",\"upstream_transport_failure_reason\":\"%UPSTREAM_TRANSPORT_FAILURE_REASON%\",\"user_agent\":\"%REQ(USER-AGENT)%\",\"x_forwarded_for\":\"%REQ(X-FORWARDED-FOR)%\",\"response_code_details\":\"%RESPONSE_CODE_DETAILS%\"}'\nconfigSources:\n- address: xds://127.0.0.1:15051\n- address: k8s://\ndefaultConfig:\n  discoveryAddress: higress-controller.agentteams-system.svc:15012\n  proxyStatsMatcher:\n    inclusionRegexps:\n    - .*\n  tracing: {}\ndnsRefreshRate: 200s\nenableAutoMtls: false\nenablePrometheusMerge: true\ningressControllerMode: \"OFF\"\nmseIngressGlobalConfig:\n  enableH3: false\n  enableProxyProtocol: false\nprotocolDetectionTimeout: 100ms\nrootNamespace: null\ntrustDomain: cluster.local"
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: higress-console-agentteams-system
+  labels:
+    helm.sh/chart: higress-console-2.2.8
+    app.kubernetes.io/name: higress-console
+    app.kubernetes.io/instance: agentteams
+    app.kubernetes.io/version: 2.2.8
+    app.kubernetes.io/managed-by: Helm
+rules:
+- apiGroups:
+  - extensions
+  - networking.k8s.io
+  resources:
+  - ingresses
+  verbs:
+  - '*'
+- apiGroups:
+  - extensions
+  - networking.k8s.io
+  resources:
+  - ingresses/status
+  verbs:
+  - '*'
+- apiGroups:
+  - networking.k8s.io
+  resources:
+  - ingresses
+  - ingressclasses
+  verbs:
+  - get
+  - list
+  - watch
+- apiGroups:
+  - networking.k8s.io
+  resources:
+  - ingresses/status
+  verbs:
+  - '*'
+- apiGroups:
+  - networking.higress.io
+  resources:
+  - mcpbridges
+  verbs:
+  - '*'
+- apiGroups:
+  - extensions.higress.io
+  resources:
+  - wasmplugins
+  verbs:
+  - '*'
+- apiGroups:
+  - networking.istio.io
+  resources:
+  - envoyfilters
+  verbs:
+  - '*'
+- apiGroups:
+  - ''
+  resources:
+  - services
+  - endpoints
+  verbs:
+  - get
+  - list
+  - watch
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: higress-gateway-agentteams-system
+rules:
+- apiGroups:
+  - ''
+  resources:
+  - secrets
+  verbs:
+  - get
+  - watch
+  - list
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: higress-controller-agentteams-system
+  labels:
+    helm.sh/chart: higress-core-2.2.8
+    app: higress-controller
+    higress: higress-controller
+    app.kubernetes.io/version: 2.2.8
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/name: higress-controller
+rules:
+- apiGroups:
+  - extensions
+  - networking.k8s.io
+  resources:
+  - ingresses
+  verbs:
+  - create
+  - get
+  - list
+  - watch
+  - update
+  - delete
+  - patch
+- apiGroups:
+  - extensions
+  - networking.k8s.io
+  resources:
+  - ingresses/status
+  verbs:
+  - '*'
+- apiGroups:
+  - networking.k8s.io
+  resources:
+  - ingresses
+  - ingressclasses
+  verbs:
+  - get
+  - list
+  - watch
+- apiGroups:
+  - networking.k8s.io
+  resources:
+  - ingresses/status
+  verbs:
+  - '*'
+- apiGroups:
+  - ''
+  resources:
+  - configmaps
+  verbs:
+  - create
+  - get
+  - list
+  - watch
+  - update
+- apiGroups:
+  - networking.x-k8s.io
+  resources:
+  - '*'
+  verbs:
+  - get
+  - watch
+  - list
+- apiGroups:
+  - networking.x-k8s.io
+  resources:
+  - '*'
+  verbs:
+  - update
+- apiGroups:
+  - gateway.networking.k8s.io
+  resources:
+  - '*'
+  verbs:
+  - get
+  - watch
+  - list
+  - create
+  - update
+  - delete
+  - patch
+- apiGroups:
+  - gateway.networking.x-k8s.io
+  resources:
+  - '*'
+  verbs:
+  - get
+  - watch
+  - list
+  - create
+  - update
+  - delete
+  - patch
+- apiGroups:
+  - inference.networking.k8s.io
+  resources:
+  - '*'
+  verbs:
+  - get
+  - watch
+  - list
+  - create
+  - update
+  - delete
+  - patch
+- apiGroups:
+  - inference.networking.x-k8s.io
+  resources:
+  - '*'
+  verbs:
+  - get
+  - watch
+  - list
+  - create
+  - update
+  - delete
+  - patch
+- apiGroups:
+  - ''
+  resources:
+  - secrets
+  verbs:
+  - get
+  - watch
+  - list
+  - create
+  - update
+  - delete
+  - patch
+- apiGroups:
+  - networking.higress.io
+  resources:
+  - mcpbridges
+  verbs:
+  - get
+  - list
+  - watch
+  - create
+  - update
+  - patch
+  - delete
+- apiGroups:
+  - extensions.higress.io
+  resources:
+  - wasmplugins
+  verbs:
+  - get
+  - list
+  - watch
+- apiGroups:
+  - networking.higress.io
+  resources:
+  - http2rpcs
+  verbs:
+  - get
+  - list
+  - watch
+  - create
+  - update
+  - patch
+  - delete
+- apiGroups:
+  - ''
+  resources:
+  - services
+  verbs:
+  - get
+  - watch
+  - list
+  - update
+  - patch
+  - create
+  - delete
+- apiGroups:
+  - apiextensions.k8s.io
+  resources:
+  - customresourcedefinitions
+  verbs:
+  - get
+  - list
+  - watch
+- apiGroups:
+  - ''
+  resources:
+  - pods
+  - nodes
+  - services
+  - namespaces
+  - endpoints
+  - deployments
+  verbs:
+  - get
+  - list
+  - watch
+- apiGroups:
+  - discovery.k8s.io
+  resources:
+  - endpointslices
+  verbs:
+  - get
+  - list
+  - watch
+- apiGroups:
+  - certificates.k8s.io
+  resources:
+  - certificatesigningrequests
+  - certificatesigningrequests/approval
+  - certificatesigningrequests/status
+  verbs:
+  - update
+  - create
+  - get
+  - delete
+  - watch
+- apiGroups:
+  - certificates.k8s.io
+  resources:
+  - signers
+  resourceNames:
+  - kubernetes.io/legacy-unknown
+  verbs:
+  - approve
+- apiGroups:
+  - authentication.k8s.io
+  resources:
+  - tokenreviews
+  verbs:
+  - create
+- apiGroups:
+  - authorization.k8s.io
+  resources:
+  - subjectaccessreviews
+  verbs:
+  - create
+- apiGroups:
+  - multicluster.x-k8s.io
+  resources:
+  - serviceexports
+  verbs:
+  - get
+  - watch
+  - list
+  - create
+  - delete
+- apiGroups:
+  - multicluster.x-k8s.io
+  resources:
+  - serviceimports
+  verbs:
+  - get
+  - watch
+  - list
+- apiGroups:
+  - admissionregistration.k8s.io
+  resources:
+  - mutatingwebhookconfigurations
+  verbs:
+  - get
+  - list
+  - watch
+  - update
+  - patch
+- apiGroups:
+  - admissionregistration.k8s.io
+  resources:
+  - validatingwebhookconfigurations
+  verbs:
+  - get
+  - list
+  - watch
+  - update
+- apiGroups:
+  - config.istio.io
+  - security.istio.io
+  - networking.istio.io
+  - authentication.istio.io
+  - rbac.istio.io
+  - telemetry.istio.io
+  - extensions.istio.io
+  verbs:
+  - get
+  - watch
+  - list
+  resources:
+  - '*'
+- apiGroups:
+  - networking.internal.knative.dev
+  verbs:
+  - get
+  - list
+  - watch
+  resources:
+  - ingresses
+- apiGroups:
+  - networking.internal.knative.dev
+  resources:
+  - ingresses/status
+  verbs:
+  - get
+  - patch
+  - update
+- apiGroups:
+  - apps
+  verbs:
+  - get
+  - watch
+  - list
+  - update
+  - patch
+  - create
+  - delete
+  resources:
+  - deployments
+- apiGroups:
+  - autoscaling
+  verbs:
+  - get
+  - watch
+  - list
+  - update
+  - patch
+  - create
+  - delete
+  resources:
+  - horizontalpodautoscalers
+- apiGroups:
+  - policy
+  verbs:
+  - get
+  - watch
+  - list
+  - update
+  - patch
+  - create
+  - delete
+  resources:
+  - poddisruptionbudgets
+- apiGroups:
+  - ''
+  verbs:
+  - get
+  - watch
+  - list
+  - update
+  - patch
+  - create
+  - delete
+  resources:
+  - serviceaccounts
+- apiGroups:
+  - coordination.k8s.io
+  resources:
+  - leases
+  verbs:
+  - get
+  - update
+  - patch
+  - create
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: agentteams-controller-tokenreview
+  labels:
+    helm.sh/chart: agentteams-1.1.1
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/version: 1.1.1
+    app.kubernetes.io/name: agentteams
+    app.kubernetes.io/instance: agentteams
+    app.kubernetes.io/component: controller
+rules:
+- apiGroups:
+  - authentication.k8s.io
+  resources:
+  - tokenreviews
+  verbs:
+  - create
+- apiGroups:
+  - apiextensions.k8s.io
+  resources:
+  - customresourcedefinitions
+  verbs:
+  - get
+  - list
+- apiGroups:
+  - ''
+  resources:
+  - persistentvolumes
+  - persistentvolumeclaims
+  verbs:
+  - get
+  - list
+  - watch
+  - create
+  - update
+  - patch
+  - delete
+- apiGroups:
+  - ''
+  resources:
+  - secrets
+  verbs:
+  - get
+  - list
+  - watch
+- apiGroups:
+  - storage.k8s.io
+  resources:
+  - storageclasses
+  verbs:
+  - get
+  - list
+  - watch
+  - create
+  - update
+  - patch
+  - delete
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: higress-console-agentteams-system
+  labels:
+    helm.sh/chart: higress-console-2.2.8
+    app.kubernetes.io/name: higress-console
+    app.kubernetes.io/instance: agentteams
+    app.kubernetes.io/version: 2.2.8
+    app.kubernetes.io/managed-by: Helm
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: higress-console-agentteams-system
+subjects:
+- kind: ServiceAccount
+  name: higress-console
+  namespace: agentteams-system
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: higress-gateway-agentteams-system
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: higress-gateway-agentteams-system
+subjects:
+- kind: ServiceAccount
+  name: higress-gateway
+  namespace: agentteams-system
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: higress-controller-agentteams-system
+  labels:
+    helm.sh/chart: higress-core-2.2.8
+    app: higress-controller
+    higress: higress-controller
+    app.kubernetes.io/version: 2.2.8
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/name: higress-controller
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: higress-controller-agentteams-system
+subjects:
+- kind: ServiceAccount
+  name: higress-controller
+  namespace: agentteams-system
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: agentteams-controller-tokenreview
+  labels:
+    helm.sh/chart: agentteams-1.1.1
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/version: 1.1.1
+    app.kubernetes.io/name: agentteams
+    app.kubernetes.io/instance: agentteams
+    app.kubernetes.io/component: controller
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: agentteams-controller-tokenreview
+subjects:
+- kind: ServiceAccount
+  name: agentteams-controller
+  namespace: agentteams-system
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: higress-console
+  namespace: agentteams-system
+  labels:
+    helm.sh/chart: higress-console-2.2.8
+    app.kubernetes.io/name: higress-console
+    app.kubernetes.io/instance: agentteams
+    app.kubernetes.io/version: 2.2.8
+    app.kubernetes.io/managed-by: Helm
+rules:
+- apiGroups:
+  - ''
+  resources:
+  - secrets
+  verbs:
+  - create
+  - get
+  - list
+  - watch
+  - update
+  - delete
+- apiGroups:
+  - ''
+  resources:
+  - configmaps
+  verbs:
+  - create
+  - get
+  - list
+  - watch
+  - update
+  - delete
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: higress-console-promtail
+  namespace: agentteams-system
+rules:
+- apiGroups:
+  - ''
+  resources:
+  - pods
+  verbs:
+  - get
+  - list
+  - watch
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: higress-controller
+  namespace: agentteams-system
+  labels:
+    helm.sh/chart: higress-core-2.2.8
+    app: higress-controller
+    higress: higress-controller
+    app.kubernetes.io/version: 2.2.8
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/name: higress-controller
+rules:
+- apiGroups:
+  - ''
+  resources:
+  - secrets
+  verbs:
+  - create
+  - get
+  - watch
+  - list
+  - update
+  - delete
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: higress-gateway
+  namespace: agentteams-system
+rules:
+- apiGroups:
+  - ''
+  resources:
+  - secrets
+  verbs:
+  - get
+  - watch
+  - list
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: agentteams-controller
+  namespace: agentteams-system
+  labels:
+    helm.sh/chart: agentteams-1.1.1
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/version: 1.1.1
+    app.kubernetes.io/name: agentteams
+    app.kubernetes.io/instance: agentteams
+    app.kubernetes.io/component: controller
+rules:
+- apiGroups:
+  - ''
+  resources:
+  - pods
+  verbs:
+  - get
+  - list
+  - watch
+  - create
+  - delete
+  - patch
+- apiGroups:
+  - ''
+  resources:
+  - pods/log
+  verbs:
+  - get
+  - list
+- apiGroups:
+  - ''
+  resources:
+  - pods/exec
+  verbs:
+  - create
+- apiGroups:
+  - ''
+  resources:
+  - configmaps
+  - secrets
+  verbs:
+  - get
+  - list
+  - watch
+  - create
+  - update
+  - patch
+  - delete
+- apiGroups:
+  - ''
+  resources:
+  - services
+  verbs:
+  - get
+  - list
+  - watch
+  - create
+  - update
+  - patch
+  - delete
+- apiGroups:
+  - ''
+  resources:
+  - serviceaccounts
+  verbs:
+  - get
+  - list
+  - create
+  - delete
+- apiGroups:
+  - ''
+  resources:
+  - events
+  verbs:
+  - create
+  - patch
+- apiGroups:
+  - agentteams.io
+  resources:
+  - workers
+  - teams
+  - humans
+  - managers
+  - modelaccesstables
+  verbs:
+  - get
+  - list
+  - watch
+  - create
+  - update
+  - patch
+  - delete
+- apiGroups:
+  - agentteams.io
+  resources:
+  - workers/status
+  - teams/status
+  - humans/status
+  - managers/status
+  verbs:
+  - get
+  - update
+  - patch
+- apiGroups:
+  - agentteams.io
+  resources:
+  - loops
+  verbs:
+  - get
+  - list
+  - watch
+- apiGroups:
+  - coordination.k8s.io
+  resources:
+  - leases
+  verbs:
+  - get
+  - list
+  - watch
+  - create
+  - update
+  - patch
+  - delete
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: higress-console
+  namespace: agentteams-system
+  labels:
+    helm.sh/chart: higress-console-2.2.8
+    app.kubernetes.io/name: higress-console
+    app.kubernetes.io/instance: agentteams
+    app.kubernetes.io/version: 2.2.8
+    app.kubernetes.io/managed-by: Helm
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: higress-console
+subjects:
+- kind: ServiceAccount
+  name: higress-console
+  namespace: agentteams-system
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: higress-console-promtail
+  namespace: agentteams-system
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: higress-console-promtail
+subjects:
+- kind: ServiceAccount
+  name: higress-console-promtail
+  namespace: agentteams-system
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: higress-controller
+  namespace: agentteams-system
+  labels:
+    helm.sh/chart: higress-core-2.2.8
+    app: higress-controller
+    higress: higress-controller
+    app.kubernetes.io/version: 2.2.8
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/name: higress-controller
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: higress-controller
+subjects:
+- kind: ServiceAccount
+  name: higress-controller
+  namespace: agentteams-system
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: higress-gateway
+  namespace: agentteams-system
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: higress-gateway
+subjects:
+- kind: ServiceAccount
+  name: higress-gateway
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: agentteams-controller
+  namespace: agentteams-system
+  labels:
+    helm.sh/chart: agentteams-1.1.1
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/version: 1.1.1
+    app.kubernetes.io/name: agentteams
+    app.kubernetes.io/instance: agentteams
+    app.kubernetes.io/component: controller
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: agentteams-controller
+subjects:
+- kind: ServiceAccount
+  name: agentteams-controller
+  namespace: agentteams-system
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: higress-console
+  namespace: agentteams-system
+  labels:
+    helm.sh/chart: higress-console-2.2.8
+    app.kubernetes.io/name: higress-console
+    app.kubernetes.io/instance: agentteams
+    app.kubernetes.io/version: 2.2.8
+    app.kubernetes.io/managed-by: Helm
+spec:
+  type: ClusterIP
+  ports:
+  - port: 8080
+    targetPort: http
+    protocol: TCP
+    name: http
+  selector:
+    app.kubernetes.io/name: higress-console
+    app.kubernetes.io/instance: agentteams
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: higress-controller
+  namespace: agentteams-system
+  labels:
+    helm.sh/chart: higress-core-2.2.8
+    app: higress-controller
+    higress: higress-controller
+    app.kubernetes.io/version: 2.2.8
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/name: higress-controller
+spec:
+  type: ClusterIP
+  ports:
+  - name: http
+    port: 8888
+    protocol: TCP
+    targetPort: 8888
+  - name: http-solver
+    port: 8889
+    protocol: TCP
+    targetPort: 8889
+  - port: 15012
+    name: https-dns
+    protocol: TCP
+  - port: 443
+    name: https-webhook
+    targetPort: 15017
+    protocol: TCP
+  - port: 15014
+    name: http-monitoring
+    protocol: TCP
+  selector:
+    app: higress-controller
+    higress: higress-controller
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: higress-gateway
+  namespace: agentteams-system
+  labels:
+    helm.sh/chart: higress-core-2.2.8
+    app: higress-gateway
+    higress: agentteams-system-higress-gateway
+    app.kubernetes.io/version: 2.2.8
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/name: higress-gateway
+  annotations: {}
+spec:
+  type: NodePort
+  ports:
+  - name: http2
+    nodePort: 30080
+    port: 80
+    protocol: TCP
+    targetPort: 80
+  - name: https
+    port: 443
+    protocol: TCP
+    targetPort: 443
+  selector:
+    app: higress-gateway
+    higress: agentteams-system-higress-gateway
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: agentteams-controller
+  namespace: agentteams-system
+  labels:
+    helm.sh/chart: agentteams-1.1.1
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/version: 1.1.1
+    app.kubernetes.io/name: agentteams
+    app.kubernetes.io/instance: agentteams
+    app.kubernetes.io/component: controller
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: agentteams
+    app.kubernetes.io/instance: agentteams
+    app.kubernetes.io/component: controller
+  ports:
+  - name: http
+    port: 8090
+    targetPort: http
+    protocol: TCP
+  - name: metrics
+    port: 8080
+    targetPort: metrics
+    protocol: TCP
+---
+apiVersion: v1
+kind: Service
+metadata:
+  namespace: agentteams-system
+  name: agentteams-dashboard
+  labels:
+    helm.sh/chart: agentteams-1.1.1
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/version: 1.1.1
+    app.kubernetes.io/name: agentteams
+    app.kubernetes.io/instance: agentteams
+    app.kubernetes.io/component: dashboard
+spec:
+  selector:
+    app.kubernetes.io/name: agentteams
+    app.kubernetes.io/instance: agentteams
+    app.kubernetes.io/component: dashboard
+  ports:
+  - name: http
+    port: 3000
+    targetPort: http
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: agentteams-tuwunel
+  namespace: agentteams-system
+  labels:
+    helm.sh/chart: agentteams-1.1.1
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/version: 1.1.1
+    app.kubernetes.io/name: agentteams
+    app.kubernetes.io/instance: agentteams
+    app.kubernetes.io/component: tuwunel
+spec:
+  type: ClusterIP
+  clusterIP: None
+  selector:
+    app.kubernetes.io/name: agentteams
+    app.kubernetes.io/instance: agentteams
+    app.kubernetes.io/component: tuwunel
+  ports:
+  - name: matrix
+    port: 6167
+    targetPort: matrix
+    protocol: TCP
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: agentteams-minio
+  namespace: agentteams-system
+  labels:
+    helm.sh/chart: agentteams-1.1.1
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/version: 1.1.1
+    app.kubernetes.io/name: agentteams
+    app.kubernetes.io/instance: agentteams
+    app.kubernetes.io/component: minio
+spec:
+  type: ClusterIP
+  clusterIP: None
+  selector:
+    app.kubernetes.io/name: agentteams
+    app.kubernetes.io/instance: agentteams
+    app.kubernetes.io/component: minio
+  ports:
+  - name: api
+    port: 9000
+    targetPort: api
+    protocol: TCP
+  - name: console
+    port: 9001
+    targetPort: console
+    protocol: TCP
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: higress-console
+  namespace: agentteams-system
+  labels:
+    helm.sh/chart: higress-console-2.2.8
+    app.kubernetes.io/name: higress-console
+    app.kubernetes.io/instance: agentteams
+    app.kubernetes.io/version: 2.2.8
+    app.kubernetes.io/managed-by: Helm
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: higress-console
+      app.kubernetes.io/instance: agentteams
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: higress-console
+        app.kubernetes.io/instance: agentteams
+    spec:
+      serviceAccountName: higress-console
+      securityContext: {}
+      containers:
+      - name: higress-console
+        securityContext: {}
+        image: higress-registry.cn-hangzhou.cr.aliyuncs.com/higress/console:2.2.8
+        imagePullPolicy: IfNotPresent
+        env:
+        - name: HIGRESS_CONSOLE_NS
+          value: agentteams-system
+        - name: HIGRESS_CONSOLE_SECRET_NAME
+          value: higress-console
+        - name: HIGRESS_CONSOLE_CONFIG_MAP_NAME
+          value: higress-console
+        - name: HIGRESS_CONSOLE_SERVICE_HOST
+          value: higress-console.agentteams-system.svc.cluster.local
+        - name: HIGRESS_CONSOLE_SERVICE_PORT
+          value: '8080'
+        - name: HIGRESS_CONSOLE_CONTROLLER_SERVICE_NAME
+          value: higress-controller
+        - name: HIGRESS_CONSOLE_CONTROLLER_JWT_POLICY
+          value: third-party-jwt
+        - name: CLUSTER_DOMAIN_SUFFIX
+          value: cluster.local
+        - name: HIGRESS_CONSOLE_ADMIN_BASIC_AUTH_ENABLED
+          value: 'false'
+        - name: HIGRESS_CONSOLE_CONTROLLER_INGRESS_CLASS_NAME
+          value: higress
+        - name: SPRINGDOC_API_DOCS_ENABLED
+          value: 'false'
+        - name: SPRINGDOC_SWAGGER_UI_ENABLED
+          value: 'false'
+        ports:
+        - name: http
+          containerPort: 8080
+          protocol: TCP
+        readinessProbe:
+          httpGet:
+            path: /
+            port: http
+        resources:
+          requests:
+            cpu: 250m
+            memory: 512Mi
+        volumeMounts:
+        - mountPath: /var/run/secrets/access-token
+          name: access-token
+      dnsPolicy: ClusterFirst
+      restartPolicy: Always
+      schedulerName: default-scheduler
+      volumes:
+      - name: access-token
+        projected:
+          defaultMode: 420
+          sources:
+          - serviceAccountToken:
+              audience: istio-ca
+              expirationSeconds: 3600
+              path: token
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: higress-controller
+  namespace: agentteams-system
+  labels:
+    helm.sh/chart: higress-core-2.2.8
+    app: higress-controller
+    higress: higress-controller
+    app.kubernetes.io/version: 2.2.8
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/name: higress-controller
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: higress-controller
+      higress: higress-controller
+  template:
+    metadata:
+      labels:
+        app: higress-controller
+        higress: higress-controller
+    spec:
+      serviceAccountName: higress-controller
+      securityContext: {}
+      containers:
+      - name: higress-core
+        securityContext: {}
+        image: higress-registry.cn-hangzhou.cr.aliyuncs.com/higress/higress:2.2.8
+        args:
+        - serve
+        - --gatewaySelectorKey=higress
+        - --gatewaySelectorValue=agentteams-system-higress-gateway
+        - --gatewayHttpPort=80
+        - --gatewayHttpsPort=443
+        - --ingressClass=higress
+        - --gatewayClass=higress
+        - --enableAutomaticHttps=true
+        - --automaticHttpsEmail=
+        - --grpcAddress=127.0.0.1:15051
+        env:
+        - name: POD_NAME
+          valueFrom:
+            fieldRef:
+              apiVersion: v1
+              fieldPath: metadata.name
+        - name: POD_NAMESPACE
+          valueFrom:
+            fieldRef:
+              apiVersion: v1
+              fieldPath: metadata.namespace
+        - name: SERVICE_ACCOUNT
+          valueFrom:
+            fieldRef:
+              apiVersion: v1
+              fieldPath: spec.serviceAccountName
+        - name: DOMAIN_SUFFIX
+          value: cluster.local
+        - name: GATEWAY_NAME
+          value: higress-gateway
+        - name: PILOT_ENABLE_GATEWAY_API
+          value: 'true'
+        - name: PILOT_ENABLE_GATEWAY_API_DEPLOYMENT_CONTROLLER
+          value: 'false'
+        - name: PILOT_ENABLE_ALPHA_GATEWAY_API
+          value: 'false'
+        ports:
+        - name: http
+          containerPort: 8888
+          protocol: TCP
+        - name: http-solver
+          containerPort: 8889
+          protocol: TCP
+        readinessProbe:
+          httpGet:
+            path: /ready
+            port: 8888
+          initialDelaySeconds: 1
+          periodSeconds: 3
+          timeoutSeconds: 5
+        volumeMounts:
+        - name: log
+          mountPath: /var/log
+      - name: discovery
+        image: higress-registry.cn-hangzhou.cr.aliyuncs.com/higress/pilot:2.2.8
+        args:
+        - discovery
+        - --monitoringAddr=:15014
+        - --log_output_level=default:info
+        - --domain
+        - cluster.local
+        - --keepaliveMaxServerConnectionAge
+        - 30m
+        - --grpcAddr=127.0.0.1:15010
+        ports:
+        - containerPort: 8080
+          protocol: TCP
+        - containerPort: 15017
+          protocol: TCP
+        readinessProbe:
+          httpGet:
+            path: /ready
+            port: 8080
+          initialDelaySeconds: 1
+          periodSeconds: 3
+          timeoutSeconds: 5
+        env:
+        - name: ENABLE_PUSH_ALL_MCP_CLUSTERS
+          value: 'true'
+        - name: PILOT_ENABLE_LDS_CACHE
+          value: 'false'
+        - name: PILOT_ENABLE_QUIC_LISTENERS
+          value: 'true'
+        - name: VALIDATION_WEBHOOK_CONFIG_NAME
+          value: ''
+        - name: ISTIO_DUAL_STACK
+          value: 'false'
+        - name: PILOT_ENABLE_HEADLESS_SERVICE_POD_LISTENERS
+          value: 'false'
+        - name: PILOT_ENABLE_ALPN_FILTER
+          value: 'false'
+        - name: ENABLE_OPTIMIZED_CONFIG_REBUILD
+          value: 'false'
+        - name: PILOT_ENABLE_K8S_SELECT_WORKLOAD_ENTRIES
+          value: 'false'
+        - name: HIGRESS_SYSTEM_NS
+          value: agentteams-system
+        - name: DEFAULT_UPSTREAM_CONCURRENCY_THRESHOLD
+          value: '10000'
+        - name: ISTIO_GPRC_MAXRECVMSGSIZE
+          value: '104857600'
+        - name: ENBALE_SCOPED_RDS
+          value: 'true'
+        - name: ISTIO_DELTA_XDS
+          value: 'true'
+        - name: ON_DEMAND_RDS
+          value: 'false'
+        - name: HOST_RDS_MERGE_SUBSET
+          value: 'false'
+        - name: PILOT_FILTER_GATEWAY_CLUSTER_CONFIG
+          value: 'true'
+        - name: HIGRESS_CONTROLLER_SVC
+          value: 127.0.0.1
+        - name: HIGRESS_CONTROLLER_PORT
+          value: '15051'
+        - name: REVISION
+          value: default
+        - name: JWT_POLICY
+          value: third-party-jwt
+        - name: PILOT_CERT_PROVIDER
+          value: istiod
+        - name: POD_NAME
+          valueFrom:
+            fieldRef:
+              apiVersion: v1
+              fieldPath: metadata.name
+        - name: POD_NAMESPACE
+          valueFrom:
+            fieldRef:
+              apiVersion: v1
+              fieldPath: metadata.namespace
+        - name: SERVICE_ACCOUNT
+          valueFrom:
+            fieldRef:
+              apiVersion: v1
+              fieldPath: spec.serviceAccountName
+        - name: KUBECONFIG
+          value: /var/run/secrets/remote/config
+        - name: PRIORITIZED_LEADER_ELECTION
+          value: 'false'
+        - name: INJECT_ENABLED
+          value: 'false'
+        - name: PILOT_ENABLE_CROSS_CLUSTER_WORKLOAD_ENTRY
+          value: 'false'
+        - name: PILOT_ENABLE_METADATA_EXCHANGE
+          value: 'false'
+        - name: PILOT_SCOPE_GATEWAY_TO_NAMESPACE
+          value: 'false'
+        - name: VALIDATION_ENABLED
+          value: 'false'
+        - name: PILOT_TRACE_SAMPLING
+          value: '1'
+        - name: PILOT_ENABLE_PROTOCOL_SNIFFING_FOR_OUTBOUND
+          value: 'true'
+        - name: PILOT_ENABLE_PROTOCOL_SNIFFING_FOR_INBOUND
+          value: 'true'
+        - name: ISTIOD_ADDR
+          value: istiod.agentteams-system.svc:15012
+        - name: PILOT_ENABLE_ANALYSIS
+          value: 'false'
+        - name: CLUSTER_ID
+          value: Kubernetes
+        - name: HIGRESS_ENABLE_ISTIO_API
+          value: 'true'
+        - name: PILOT_ENABLE_GATEWAY_API
+          value: 'false'
+        - name: PILOT_ENABLE_ALPHA_GATEWAY_API
+          value: 'false'
+        - name: PILOT_ENABLE_GATEWAY_API_STATUS
+          value: 'false'
+        - name: PILOT_ENABLE_GATEWAY_API_DEPLOYMENT_CONTROLLER
+          value: 'false'
+        - name: CUSTOM_CA_CERT_NAME
+          value: higress-ca-root-cert
+        securityContext:
+          readOnlyRootFilesystem: true
+          runAsUser: 1337
+          runAsGroup: 1337
+          runAsNonRoot: true
+          capabilities:
+            drop:
+            - ALL
+        volumeMounts:
+        - name: config
+          mountPath: /etc/istio/config
+        - name: istio-token
+          mountPath: /var/run/secrets/tokens
+          readOnly: true
+        - name: local-certs
+          mountPath: /var/run/secrets/istio-dns
+        - name: cacerts
+          mountPath: /etc/cacerts
+          readOnly: true
+        - name: istio-kubeconfig
+          mountPath: /var/run/secrets/remote
+          readOnly: true
+      volumes:
+      - name: log
+        emptyDir: {}
+      - name: config
+        configMap:
+          name: higress-config
+      - emptyDir:
+          medium: Memory
+        name: local-certs
+      - name: istio-token
+        projected:
+          sources:
+          - serviceAccountToken:
+              audience: istio-ca
+              expirationSeconds: 43200
+              path: istio-token
+      - name: cacerts
+        secret:
+          secretName: cacerts
+          optional: true
+      - name: istio-kubeconfig
+        secret:
+          secretName: istio-kubeconfig
+          optional: true
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: higress-gateway
+  namespace: agentteams-system
+  labels:
+    helm.sh/chart: higress-core-2.2.8
+    app: higress-gateway
+    higress: agentteams-system-higress-gateway
+    app.kubernetes.io/version: 2.2.8
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/name: higress-gateway
+  annotations: {}
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: higress-gateway
+      higress: agentteams-system-higress-gateway
+  strategy:
+    rollingUpdate:
+      maxSurge: 100%
+      maxUnavailable: 100%
+  template:
+    metadata:
+      annotations:
+        prometheus.io/path: /stats/prometheus
+        prometheus.io/port: '15020'
+        prometheus.io/scrape: 'true'
+        sidecar.istio.io/inject: 'false'
+      labels:
+        sidecar.istio.io/inject: 'false'
+        app: higress-gateway
+        higress: agentteams-system-higress-gateway
+    spec:
+      serviceAccountName: higress-gateway
+      securityContext:
+        sysctls:
+        - name: net.ipv4.ip_unprivileged_port_start
+          value: '0'
+      containers:
+      - name: higress-gateway
+        image: higress-registry.cn-hangzhou.cr.aliyuncs.com/higress/gateway:2.2.8
+        args:
+        - proxy
+        - router
+        - --domain
+        - $(POD_NAMESPACE).svc.cluster.local
+        - --proxyLogLevel=warning
+        - --proxyComponentLogLevel=misc:error
+        - --log_output_level=default:info
+        - --serviceCluster=higress-gateway
+        securityContext:
+          capabilities:
+            drop:
+            - ALL
+          allowPrivilegeEscalation: false
+          privileged: false
+          readOnlyRootFilesystem: true
+          runAsUser: 1337
+          runAsGroup: 1337
+          runAsNonRoot: true
+        env:
+        - name: NODE_NAME
+          valueFrom:
+            fieldRef:
+              apiVersion: v1
+              fieldPath: spec.nodeName
+        - name: POD_NAME
+          valueFrom:
+            fieldRef:
+              apiVersion: v1
+              fieldPath: metadata.name
+        - name: POD_NAMESPACE
+          valueFrom:
+            fieldRef:
+              apiVersion: v1
+              fieldPath: metadata.namespace
+        - name: INSTANCE_IP
+          valueFrom:
+            fieldRef:
+              apiVersion: v1
+              fieldPath: status.podIP
+        - name: HOST_IP
+          valueFrom:
+            fieldRef:
+              apiVersion: v1
+              fieldPath: status.hostIP
+        - name: SERVICE_ACCOUNT
+          valueFrom:
+            fieldRef:
+              fieldPath: spec.serviceAccountName
+        - name: PROXY_XDS_VIA_AGENT
+          value: 'true'
+        - name: ENABLE_INGRESS_GATEWAY_SDS
+          value: 'false'
+        - name: JWT_POLICY
+          value: third-party-jwt
+        - name: ISTIO_META_HTTP10
+          value: '1'
+        - name: ISTIO_META_CLUSTER_ID
+          value: Kubernetes
+        - name: INSTANCE_NAME
+          value: higress-gateway
+        - name: ISTIO_DELTA_XDS
+          value: 'true'
+        ports:
+        - containerPort: 15020
+          protocol: TCP
+          name: istio-prom
+        - containerPort: 15090
+          protocol: TCP
+          name: http-envoy-prom
+        - containerPort: 80
+          hostPort: 80
+          name: http
+          protocol: TCP
+        - containerPort: 443
+          hostPort: 443
+          name: https
+          protocol: TCP
+        readinessProbe:
+          failureThreshold: 30
+          httpGet:
+            path: /healthz/ready
+            port: 15021
+            scheme: HTTP
+          initialDelaySeconds: 1
+          periodSeconds: 2
+          successThreshold: 1
+          timeoutSeconds: 3
+        volumeMounts:
+        - mountPath: /var/run/secrets/workload-spiffe-uds
+          name: workload-socket
+        - mountPath: /var/run/secrets/credential-uds
+          name: credential-socket
+        - mountPath: /var/run/secrets/workload-spiffe-credentials
+          name: workload-certs
+        - name: istio-token
+          mountPath: /var/run/secrets/tokens
+          readOnly: true
+        - name: config
+          mountPath: /etc/istio/config
+        - name: higress-ca-root-cert
+          mountPath: /var/run/secrets/istio
+        - name: istio-data
+          mountPath: /var/lib/istio/data
+        - name: podinfo
+          mountPath: /etc/istio/pod
+        - name: proxy-socket
+          mountPath: /etc/istio/proxy
+      volumes:
+      - emptyDir: {}
+        name: workload-socket
+      - emptyDir: {}
+        name: credential-socket
+      - emptyDir: {}
+        name: workload-certs
+      - name: istio-token
+        projected:
+          sources:
+          - serviceAccountToken:
+              audience: istio-ca
+              expirationSeconds: 43200
+              path: istio-token
+      - name: higress-ca-root-cert
+        configMap:
+          name: higress-ca-root-cert
+      - name: config
+        configMap:
+          name: higress-config
+      - name: istio-data
+        emptyDir: {}
+      - name: proxy-socket
+        emptyDir: {}
+      - name: podinfo
+        downwardAPI:
+          defaultMode: 420
+          items:
+          - fieldRef:
+              apiVersion: v1
+              fieldPath: metadata.labels
+            path: labels
+          - fieldRef:
+              apiVersion: v1
+              fieldPath: metadata.annotations
+            path: annotations
+          - path: cpu-request
+            resourceFieldRef:
+              containerName: higress-gateway
+              divisor: 1m
+              resource: requests.cpu
+          - path: cpu-limit
+            resourceFieldRef:
+              containerName: higress-gateway
+              divisor: 1m
+              resource: limits.cpu
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: agentteams-controller
+  namespace: agentteams-system
+  labels:
+    helm.sh/chart: agentteams-1.1.1
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/version: 1.1.1
+    app.kubernetes.io/name: agentteams
+    app.kubernetes.io/instance: agentteams
+    app.kubernetes.io/component: controller
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: agentteams
+      app.kubernetes.io/instance: agentteams
+      app.kubernetes.io/component: controller
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: agentteams
+        app.kubernetes.io/instance: agentteams
+        app.kubernetes.io/component: controller
+    spec:
+      serviceAccountName: agentteams-controller
+      containers:
+      - name: controller
+        image: higress-registry.cn-hangzhou.cr.aliyuncs.com/agentteams/agentteams-controller:v1.3.1
+        imagePullPolicy: IfNotPresent
+        ports:
+        - name: http
+          containerPort: 8090
+          protocol: TCP
+        - name: metrics
+          containerPort: 8080
+          protocol: TCP
+        envFrom:
+        - secretRef:
+            name: agentteams-runtime-env
+        env:
+        - name: AGENTTEAMS_KUBE_MODE
+          value: incluster
+        - name: AGENTTEAMS_HTTP_ADDR
+          value: :8090
+        - name: AGENTTEAMS_METRICS_BIND_ADDR
+          value: :8080
+        - name: AGENTTEAMS_CONTROLLER_URL
+          value: http://agentteams-controller.agentteams-system.svc.cluster.local:8090
+        - name: AGENTTEAMS_UNIFIED_ENTRY_ENABLED
+          value: 'true'
+        - name: AGENTTEAMS_DASHBOARD_URL
+          value: http://agentteams-dashboard.agentteams-system.svc.cluster.local:3000
+        - name: AGENTTEAMS_CONTROLLER_NAME
+          value: agentteams-controller
+        - name: AGENTTEAMS_ASSISTANT_TOPIC_AUTO_ARCHIVE_DAYS
+          value: '15'
+        - name: AGENTTEAMS_TASK_ROOM_AUTO_ARCHIVE_DAYS
+          value: '15'
+        - name: AGENTTEAMS_RESOURCE_PREFIX
+          value: agentteams-
+        - name: AGENTTEAMS_RESOURCE_AUTOPREFIX
+          value: 'true'
+        - name: AGENTTEAMS_WORKER_BACKEND
+          value: k8s
+        - name: AGENTTEAMS_K8S_NAMESPACE
+          valueFrom:
+            fieldRef:
+              fieldPath: metadata.namespace
+        - name: AGENTTEAMS_WORKER_IMAGE
+          value: higress-registry.cn-hangzhou.cr.aliyuncs.com/agentteams/agentteams-harness-openclaw:v1.2.8
+        - name: AGENTTEAMS_HERMES_WORKER_IMAGE
+          value: higress-registry.cn-hangzhou.cr.aliyuncs.com/agentteams/agentteams-harness-hermes:v1.3.1
+        - name: AGENTTEAMS_QWENPAW_WORKER_IMAGE
+          value: higress-registry.cn-hangzhou.cr.aliyuncs.com/agentteams/agentteams-harness-qwenpaw:v1.3.1
+        - name: AGENTTEAMS_OPENHUMAN_WORKER_IMAGE
+          value: higress-registry.cn-hangzhou.cr.aliyuncs.com/agentteams/agentteams-harness-openhuman:v1.3.1
+        - name: AGENTTEAMS_DEEPSEEK_HARNESS_WORKER_IMAGE
+          value: higress-registry.cn-hangzhou.cr.aliyuncs.com/agentteams/agentteams-harness-deepseek:v1.3.1
+        - name: AGENTTEAMS_CLAUDECODE_WORKER_IMAGE
+          value: higress-registry.cn-hangzhou.cr.aliyuncs.com/agentteams/agentteams-harness-claudecode:v1.3.1
+        - name: AGENTTEAMS_CODEX_WORKER_IMAGE
+          value: higress-registry.cn-hangzhou.cr.aliyuncs.com/agentteams/agentteams-harness-codex:v1.3.1
+        - name: AGENTTEAMS_DEFAULT_WORKER_RUNTIME
+          value: codex
+        - name: TZ
+          value: Asia/Shanghai
+        - name: AGENTTEAMS_STORAGE_PROVIDER
+          value: minio
+        - name: AGENTTEAMS_FS_ENDPOINT
+          value: http://agentteams-minio.agentteams-system.svc.cluster.local:9000
+        - name: AGENTTEAMS_FS_BUCKET
+          value: agentteams-storage
+        - name: AGENTTEAMS_FS_ACCESS_KEY
+          valueFrom:
+            secretKeyRef:
+              name: agentteams-minio
+              key: MINIO_ROOT_USER
+        - name: AGENTTEAMS_FS_SECRET_KEY
+          valueFrom:
+            secretKeyRef:
+              name: agentteams-minio
+              key: MINIO_ROOT_PASSWORD
+        - name: AGENTTEAMS_GATEWAY_PROVIDER
+          value: higress
+        - name: AGENTTEAMS_AI_GATEWAY_ADMIN_URL
+          value: http://higress-console.agentteams-system.svc.cluster.local:8080
+        - name: AGENTTEAMS_AI_GATEWAY_URL
+          value: http://higress-gateway.agentteams-system.svc.cluster.local:80
+        - name: AGENTTEAMS_MATRIX_URL
+          value: http://agentteams-tuwunel.agentteams-system.svc.cluster.local:6167
+        - name: AGENTTEAMS_MATRIX_DOMAIN
+          value: agentteams-tuwunel.agentteams-system.svc.cluster.local
+        - name: AGENTTEAMS_STORAGE_PREFIX
+          value: agentteams/agentteams-storage
+        - name: AGENTTEAMS_RUNTIME
+          value: k8s
+        - name: AGENTTEAMS_K8S_WORKER_CPU
+          value: '2'
+        - name: AGENTTEAMS_K8S_WORKER_MEMORY
+          value: 2Gi
+        - name: AGENTTEAMS_MANAGER_ENABLED
+          value: 'true'
+        - name: AGENTTEAMS_MANAGER_SPEC
+          value: '{"image":"higress-registry.cn-hangzhou.cr.aliyuncs.com/agentteams/agentteams-harness-qwenpaw:v1.3.1","model":"gpt-5.4","resources":{"limits":{"cpu":"2","memory":"4Gi"},"requests":{"cpu":"500m","memory":"1Gi"}},"runtime":"qwenpaw"}'
+        - name: AGENTTEAMS_CREDS_DIR
+          value: /data/worker-creds
+        resources:
+          limits:
+            cpu: 500m
+            memory: 512Mi
+          requests:
+            cpu: 100m
+            memory: 256Mi
+        volumeMounts:
+        - name: worker-creds
+          mountPath: /data/worker-creds
+        readinessProbe:
+          httpGet:
+            path: /healthz
+            port: http
+          initialDelaySeconds: 5
+          periodSeconds: 10
+        livenessProbe:
+          httpGet:
+            path: /healthz
+            port: http
+          initialDelaySeconds: 30
+          periodSeconds: 20
+          failureThreshold: 3
+      volumes:
+      - name: worker-creds
+        emptyDir: {}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  namespace: agentteams-system
+  name: agentteams-dashboard
+  labels:
+    helm.sh/chart: agentteams-1.1.1
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/version: 1.1.1
+    app.kubernetes.io/name: agentteams
+    app.kubernetes.io/instance: agentteams
+    app.kubernetes.io/component: dashboard
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: agentteams
+      app.kubernetes.io/instance: agentteams
+      app.kubernetes.io/component: dashboard
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: agentteams
+        app.kubernetes.io/instance: agentteams
+        app.kubernetes.io/component: dashboard
+    spec:
+      automountServiceAccountToken: false
+      containers:
+      - name: dashboard
+        image: higress-registry.cn-hangzhou.cr.aliyuncs.com/agentteams/agentteams-dashboard:v1.3.1
+        imagePullPolicy: IfNotPresent
+        securityContext:
+          runAsNonRoot: true
+          runAsUser: 1001
+          allowPrivilegeEscalation: false
+          capabilities:
+            drop:
+            - ALL
+        ports:
+        - name: http
+          containerPort: 3000
+        readinessProbe:
+          httpGet:
+            path: /dashboard/
+            port: http
+          periodSeconds: 5
+          timeoutSeconds: 3
+        resources:
+          requests:
+            cpu: 100m
+            memory: 256Mi
+        env:
+        - name: DASHBOARD_SHARED_MODE
+          value: '1'
+        - name: DASHBOARD_SESSION_SECRET
+          valueFrom:
+            secretKeyRef:
+              name: agentteams-dashboard
+              key: DASHBOARD_SESSION_SECRET
+        - name: AGENTTEAMS_CONTROLLER_URL
+          value: http://agentteams-controller.agentteams-system.svc.cluster.local:8090
+        - name: AGENTTEAMS_MATRIX_URL
+          value: http://agentteams-tuwunel.agentteams-system.svc.cluster.local:6167
+        - name: NEXT_PUBLIC_MATRIX_API_URL
+          value: http://10.20.30.1:30080
+        - name: MATRIX_HOMESERVER_ALLOWLIST
+          value: 10.20.30.1,agentteams-tuwunel.agentteams-system.svc.cluster.local
+        - name: AGENTTEAMS_AI_GATEWAY_URL
+          value: http://higress-gateway.agentteams-system.svc.cluster.local:80
+        - name: AGENTTEAMS_AI_GATEWAY_ADMIN_URL
+          value: http://higress-console.agentteams-system.svc.cluster.local:8080
+        - name: AGENTTEAMS_AI_GATEWAY_ADMIN_ALLOWED_HOSTS
+          value: higress-console.agentteams-system.svc.cluster.local
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: agentteams-tuwunel
+  namespace: agentteams-system
+  labels:
+    helm.sh/chart: agentteams-1.1.1
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/version: 1.1.1
+    app.kubernetes.io/name: agentteams
+    app.kubernetes.io/instance: agentteams
+    app.kubernetes.io/component: tuwunel
+spec:
+  serviceName: agentteams-tuwunel
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: agentteams
+      app.kubernetes.io/instance: agentteams
+      app.kubernetes.io/component: tuwunel
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: agentteams
+        app.kubernetes.io/instance: agentteams
+        app.kubernetes.io/component: tuwunel
+    spec:
+      containers:
+      - name: tuwunel
+        image: higress-registry.cn-hangzhou.cr.aliyuncs.com/higress/tuwunel:2.0.0-agentteams.1
+        imagePullPolicy: IfNotPresent
+        ports:
+        - name: matrix
+          containerPort: 6167
+        env:
+        - name: CONDUWUIT_DATABASE_PATH
+          value: /data/conduwuit
+        - name: CONDUWUIT_ADDRESS
+          value: 0.0.0.0
+        - name: CONDUWUIT_PORT
+          value: '6167'
+        - name: CONDUWUIT_ALLOW_REGISTRATION
+          value: 'true'
+        - name: CONDUWUIT_ALLOW_LEGACY_MEDIA
+          value: 'true'
+        - name: CONDUWUIT_ALLOW_UNSTABLE_ROOM_VERSIONS
+          value: 'true'
+        - name: CONDUWUIT_DB_POOL_WORKERS_LIMIT
+          value: '32'
+        - name: CONDUWUIT_DEFAULT_ROOM_VERSION
+          value: '"10"'
+        - name: CONDUWUIT_NEW_USER_DISPLAYNAME_SUFFIX
+          value: ''
+        - name: CONDUWUIT_SERVER_NAME
+          value: agentteams-tuwunel.agentteams-system.svc.cluster.local
+        - name: CONDUWUIT_REGISTRATION_TOKEN
+          valueFrom:
+            secretKeyRef:
+              name: agentteams-runtime-env
+              key: AGENTTEAMS_REGISTRATION_TOKEN
+        - name: CONDUWUIT_CACHE_CAPACITY_MODIFIER
+          value: '2.0'
+        - name: CONDUWUIT_DELETE_ROOMS_AFTER_LEAVE
+          value: 'true'
+        - name: CONDUWUIT_FORGET_FORCED_UPON_LEAVE
+          value: 'true'
+        resources:
+          limits:
+            cpu: 500m
+            memory: 512Mi
+          requests:
+            cpu: 100m
+            memory: 256Mi
+        startupProbe:
+          tcpSocket:
+            port: matrix
+          periodSeconds: 10
+          failureThreshold: 180
+        readinessProbe:
+          tcpSocket:
+            port: matrix
+          initialDelaySeconds: 5
+          periodSeconds: 10
+        livenessProbe:
+          tcpSocket:
+            port: matrix
+          initialDelaySeconds: 10
+          periodSeconds: 20
+        volumeMounts:
+        - name: data
+          mountPath: /data/conduwuit
+  volumeClaimTemplates:
+  - metadata:
+      annotations:
+        argocd.argoproj.io/sync-options: Prune=false
+      name: data
+    spec:
+      accessModes:
+      - ReadWriteOnce
+      resources:
+        requests:
+          storage: 10Gi
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: agentteams-minio
+  namespace: agentteams-system
+  labels:
+    helm.sh/chart: agentteams-1.1.1
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/version: 1.1.1
+    app.kubernetes.io/name: agentteams
+    app.kubernetes.io/instance: agentteams
+    app.kubernetes.io/component: minio
+spec:
+  serviceName: agentteams-minio
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: agentteams
+      app.kubernetes.io/instance: agentteams
+      app.kubernetes.io/component: minio
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: agentteams
+        app.kubernetes.io/instance: agentteams
+        app.kubernetes.io/component: minio
+    spec:
+      containers:
+      - name: minio
+        image: higress-registry.cn-hangzhou.cr.aliyuncs.com/higress/minio:20260216
+        imagePullPolicy: IfNotPresent
+        args:
+        - server
+        - /data
+        - --console-address
+        - :9001
+        ports:
+        - name: api
+          containerPort: 9000
+        - name: console
+          containerPort: 9001
+        envFrom:
+        - secretRef:
+            name: agentteams-minio
+        resources:
+          limits:
+            cpu: 500m
+            memory: 1Gi
+          requests:
+            cpu: 250m
+            memory: 512Mi
+        readinessProbe:
+          httpGet:
+            path: /minio/health/ready
+            port: api
+          initialDelaySeconds: 5
+          periodSeconds: 10
+        livenessProbe:
+          httpGet:
+            path: /minio/health/live
+            port: api
+          initialDelaySeconds: 10
+          periodSeconds: 20
+        volumeMounts:
+        - name: data
+          mountPath: /data
+  volumeClaimTemplates:
+  - metadata:
+      annotations:
+        argocd.argoproj.io/sync-options: Prune=false
+      name: data
+    spec:
+      accessModes:
+      - ReadWriteOnce
+      resources:
+        requests:
+          storage: 10Gi
+---
+apiVersion: networking.k8s.io/v1
+kind: IngressClass
+metadata:
+  name: higress
+spec:
+  controller: higress.io/higress-controller
+---
+apiVersion: networking.istio.io/v1alpha3
+kind: EnvoyFilter
+metadata:
+  name: higress-gateway-global-custom-response
+  namespace: agentteams-system
+  labels:
+    helm.sh/chart: higress-core-2.2.8
+    app: higress-gateway
+    higress: agentteams-system-higress-gateway
+    app.kubernetes.io/version: 2.2.8
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/name: higress-gateway
+spec:
+  configPatches:
+  - applyTo: HTTP_FILTER
+    match:
+      context: GATEWAY
+      listener:
+        filterChain:
+          filter:
+            name: envoy.filters.network.http_connection_manager
+    patch:
+      operation: INSERT_FIRST
+      value:
+        name: envoy.filters.http.custom_response
+        typed_config:
+          '@type': type.googleapis.com/envoy.extensions.filters.http.custom_response.v3.CustomResponse
+  workloadSelector:
+    labels:
+      app: higress-gateway
+      higress: agentteams-system-higress-gateway

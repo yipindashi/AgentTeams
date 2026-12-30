@@ -1,0 +1,2024 @@
+# AgentTeams 与内置 Higress 的 CRD（来自 chart helm/agentteams 的 crds/ 与 higress-2.2.8 子 chart 的 crds/）
+# ArgoCD 通过 sync-wave -1 先创建这些 CRD，且 Prune=false,Delete=false，避免清理时连带删除自定义资源。
+# Helm 升级不会更新已存在的 CRD，以后升级 chart 版本时要同步更新本文件并手工 kubectl apply。
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: humans.agentteams.io
+  annotations:
+    argocd.argoproj.io/sync-wave: '-1'
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
+spec:
+  group: agentteams.io
+  versions:
+  - name: v1beta1
+    served: true
+    storage: true
+    schema:
+      openAPIV3Schema:
+        type: object
+        properties:
+          spec:
+            type: object
+            required:
+            - displayName
+            - permissionLevel
+            properties:
+              displayName:
+                type: string
+              username:
+                type: string
+              email:
+                type: string
+                format: email
+              permissionLevel:
+                type: integer
+                minimum: 1
+                maximum: 3
+              accessibleTeams:
+                type: array
+                items:
+                  type: string
+              accessibleWorkers:
+                type: array
+                items:
+                  type: string
+              identitySource:
+                type: object
+                nullable: true
+                properties:
+                  issuer:
+                    type: string
+                  subject:
+                    type: string
+                required:
+                - issuer
+                - subject
+              note:
+                type: string
+              workspaceFileAccess:
+                type: string
+                enum:
+                - read
+                - readwrite
+              capabilities:
+                type: array
+                items:
+                  type: string
+              workspaceQuotaBytes:
+                type: integer
+                format: int64
+                nullable: true
+              modelAccess:
+                type: object
+                properties:
+                  scopes:
+                    type: array
+                    maxItems: 50
+                    items:
+                      type: object
+                      properties:
+                        role:
+                          type: string
+                          enum:
+                          - ''
+                          - '*'
+                          - team_leader
+                          - worker
+                        table:
+                          type: string
+                          maxLength: 253
+                        main:
+                          type: object
+                          properties:
+                            entries:
+                              type: array
+                              maxItems: 200
+                              items:
+                                type: object
+                                required:
+                                - provider
+                                - model
+                                properties:
+                                  provider:
+                                    type: string
+                                    minLength: 1
+                                    maxLength: 253
+                                  model:
+                                    type: string
+                                    minLength: 1
+                                    maxLength: 253
+                            inherit:
+                              type: boolean
+                        spawn:
+                          type: object
+                          properties:
+                            entries:
+                              type: array
+                              maxItems: 200
+                              items:
+                                type: object
+                                required:
+                                - provider
+                                - model
+                                properties:
+                                  provider:
+                                    type: string
+                                    minLength: 1
+                                    maxLength: 253
+                                  model:
+                                    type: string
+                                    minLength: 1
+                                    maxLength: 253
+                            inherit:
+                              type: boolean
+                        codingCli:
+                          type: array
+                          maxItems: 3
+                          items:
+                            type: object
+                            required:
+                            - cli
+                            properties:
+                              cli:
+                                type: string
+                                enum:
+                                - qwen-code
+                                - opencode
+                                - qoder
+                              entries:
+                                type: array
+                                maxItems: 200
+                                items:
+                                  type: object
+                                  required:
+                                  - provider
+                                  - model
+                                  properties:
+                                    provider:
+                                      type: string
+                                      minLength: 1
+                                      maxLength: 253
+                                    model:
+                                      type: string
+                                      minLength: 1
+                                      maxLength: 253
+                              inherit:
+                                type: boolean
+              workspaceAccess:
+                type: object
+                properties:
+                  grants:
+                    type: array
+                    maxItems: 32
+                    items:
+                      type: object
+                      required:
+                      - team
+                      - paths
+                      - mode
+                      properties:
+                        team:
+                          type: string
+                          minLength: 1
+                        paths:
+                          type: array
+                          minItems: 1
+                          maxItems: 16
+                          items:
+                            type: string
+                        mode:
+                          type: string
+                          enum:
+                          - read
+                          - readwrite
+                  restrictions:
+                    type: array
+                    maxItems: 32
+                    items:
+                      type: object
+                      required:
+                      - team
+                      - paths
+                      - mode
+                      properties:
+                        team:
+                          type: string
+                          minLength: 1
+                        paths:
+                          type: array
+                          minItems: 1
+                          maxItems: 16
+                          items:
+                            type: string
+                        mode:
+                          type: string
+                          enum:
+                          - none
+                          - read
+          status:
+            type: object
+            properties:
+              phase:
+                type: string
+                enum:
+                - Pending
+                - Active
+                - Failed
+              matrixUserID:
+                type: string
+              initialPassword:
+                type: string
+              displayNameSyncedGeneration:
+                type: integer
+                format: int64
+              rooms:
+                type: array
+                items:
+                  type: string
+              managerRooms:
+                type: object
+                additionalProperties:
+                  type: string
+              emailSent:
+                type: boolean
+              message:
+                type: string
+    subresources:
+      status: {}
+    additionalPrinterColumns:
+    - name: Display Name
+      type: string
+      jsonPath: .spec.displayName
+    - name: Level
+      type: integer
+      jsonPath: .spec.permissionLevel
+    - name: Phase
+      type: string
+      jsonPath: .status.phase
+    - name: Email Sent
+      type: boolean
+      jsonPath: .status.emailSent
+    - name: Age
+      type: date
+      jsonPath: .metadata.creationTimestamp
+  scope: Namespaced
+  names:
+    plural: humans
+    singular: human
+    kind: Human
+    shortNames:
+    - hm
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: loops.agentteams.io
+  annotations:
+    argocd.argoproj.io/sync-wave: '-1'
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
+spec:
+  group: agentteams.io
+  versions:
+  - name: v1beta1
+    served: true
+    storage: true
+    schema:
+      openAPIV3Schema:
+        type: object
+        properties:
+          spec:
+            type: object
+            required:
+            - taskID
+            - loopType
+            properties:
+              taskID:
+                type: string
+              teamName:
+                type: string
+              loopType:
+                type: string
+                enum:
+                - cron
+                - interval
+                - event
+              schedule:
+                type: string
+              timeoutSeconds:
+                type: integer
+                format: int32
+              maxIterations:
+                type: integer
+                format: int32
+              paused:
+                type: boolean
+          status:
+            type: object
+            properties:
+              state:
+                type: string
+                enum:
+                - pending
+                - active
+                - paused
+                - completed
+                - failed
+              currentIteration:
+                type: integer
+                format: int32
+              nextRunAt:
+                type: string
+                format: date-time
+              lastRunAt:
+                type: string
+                format: date-time
+              lastResult:
+                type: string
+              conditions:
+                type: array
+                items:
+                  type: object
+                  required:
+                  - type
+                  - status
+                  - reason
+                  - message
+                  - lastTransitionTime
+                  properties:
+                    type:
+                      type: string
+                    status:
+                      type: string
+                      enum:
+                      - 'True'
+                      - 'False'
+                      - Unknown
+                    observedGeneration:
+                      type: integer
+                      format: int64
+                    lastTransitionTime:
+                      type: string
+                      format: date-time
+                    reason:
+                      type: string
+                    message:
+                      type: string
+              observedGeneration:
+                type: integer
+                format: int64
+    subresources:
+      status: {}
+    additionalPrinterColumns:
+    - name: TaskID
+      type: string
+      jsonPath: .spec.taskID
+    - name: Type
+      type: string
+      jsonPath: .spec.loopType
+    - name: State
+      type: string
+      jsonPath: .status.state
+    - name: Iteration
+      type: integer
+      jsonPath: .status.currentIteration
+    - name: Age
+      type: date
+      jsonPath: .metadata.creationTimestamp
+  scope: Namespaced
+  names:
+    plural: loops
+    singular: loop
+    kind: Loop
+    shortNames:
+    - lp
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: managers.agentteams.io
+  annotations:
+    argocd.argoproj.io/sync-wave: '-1'
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
+spec:
+  group: agentteams.io
+  versions:
+  - name: v1beta1
+    served: true
+    storage: true
+    schema:
+      openAPIV3Schema:
+        type: object
+        properties:
+          spec:
+            type: object
+            required:
+            - model
+            properties:
+              model:
+                type: string
+              nativeModel:
+                type: string
+                maxLength: 96
+                pattern: ^([a-z0-9][a-z0-9._-]*)?$
+              nativeEffort:
+                type: string
+                enum:
+                - ''
+                - low
+                - medium
+                - high
+                - xhigh
+                - max
+                - ultra
+                - persistent
+              modelProvider:
+                type: string
+              subscription:
+                type: string
+                enum:
+                - chatgpt
+                - google-ai
+              runtime:
+                type: string
+                enum:
+                - openclaw
+                - copaw
+                - qwenpaw
+                - hermes
+                - deepseek-harness
+                - openhuman
+                - codex
+                - claudecode
+                - antigravity
+                - codex-chatgpt
+              image:
+                type: string
+              soul:
+                type: string
+              agents:
+                type: string
+              skills:
+                type: array
+                items:
+                  type: string
+              approvalMode:
+                type: string
+                enum:
+                - ask
+                - allow
+              mcpServers:
+                type: array
+                items:
+                  type: object
+                  required:
+                  - name
+                  - url
+                  properties:
+                    approvals:
+                      type: object
+                      required:
+                      - tools
+                      - mode
+                      properties:
+                        tools:
+                          type: string
+                          enum:
+                          - '*'
+                        mode:
+                          type: string
+                          enum:
+                          - ask
+                          - allow
+                    name:
+                      type: string
+                    url:
+                      type: string
+                    transport:
+                      type: string
+                      enum:
+                      - http
+                      - sse
+                      default: http
+              package:
+                type: string
+              state:
+                type: string
+                enum:
+                - Running
+                - Sleeping
+                - Stopped
+              resources:
+                type: object
+                properties:
+                  requests:
+                    type: object
+                    properties:
+                      cpu:
+                        type: string
+                      memory:
+                        type: string
+                  limits:
+                    type: object
+                    properties:
+                      cpu:
+                        type: string
+                      memory:
+                        type: string
+              env:
+                type: object
+                additionalProperties:
+                  type: string
+              config:
+                type: object
+                properties:
+                  heartbeatInterval:
+                    type: string
+                  workerIdleTimeout:
+                    type: string
+                  notifyChannel:
+                    type: string
+              labels:
+                type: object
+                additionalProperties:
+                  type: string
+              accessEntries:
+                type: array
+                items:
+                  type: object
+                  required:
+                  - service
+                  properties:
+                    service:
+                      type: string
+                      enum:
+                      - object-storage
+                      - ai-gateway
+                    permissions:
+                      type: array
+                      items:
+                        type: string
+                        enum:
+                        - read
+                        - write
+                        - list
+                        - delete
+                    scope:
+                      type: object
+                      x-kubernetes-preserve-unknown-fields: true
+          status:
+            type: object
+            properties:
+              ready:
+                type: boolean
+              observedGeneration:
+                type: integer
+                format: int64
+              specHash:
+                type: string
+              phase:
+                type: string
+                enum:
+                - Pending
+                - Running
+                - Sleeping
+                - Updating
+                - Stopped
+                - Failed
+              matrixUserID:
+                type: string
+              roomID:
+                type: string
+              containerState:
+                type: string
+              version:
+                type: string
+              message:
+                type: string
+              welcomeSent:
+                type: boolean
+    subresources:
+      status: {}
+    additionalPrinterColumns:
+    - name: Model
+      type: string
+      jsonPath: .spec.model
+    - name: Phase
+      type: string
+      jsonPath: .status.phase
+    - name: Runtime
+      type: string
+      jsonPath: .spec.runtime
+    - name: Age
+      type: date
+      jsonPath: .metadata.creationTimestamp
+  scope: Namespaced
+  names:
+    plural: managers
+    singular: manager
+    kind: Manager
+    shortNames:
+    - mgr
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: modelaccesstables.agentteams.io
+  annotations:
+    argocd.argoproj.io/sync-wave: '-1'
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
+spec:
+  group: agentteams.io
+  versions:
+  - name: v1beta1
+    served: true
+    storage: true
+    schema:
+      openAPIV3Schema:
+        type: object
+        properties:
+          spec:
+            type: object
+            properties:
+              main:
+                type: object
+                properties:
+                  entries:
+                    type: array
+                    maxItems: 200
+                    items:
+                      type: object
+                      required:
+                      - provider
+                      - model
+                      properties:
+                        provider:
+                          type: string
+                          minLength: 1
+                          maxLength: 253
+                        model:
+                          type: string
+                          minLength: 1
+                          maxLength: 253
+                  inherit:
+                    type: boolean
+              spawn:
+                type: object
+                properties:
+                  entries:
+                    type: array
+                    maxItems: 200
+                    items:
+                      type: object
+                      required:
+                      - provider
+                      - model
+                      properties:
+                        provider:
+                          type: string
+                          minLength: 1
+                          maxLength: 253
+                        model:
+                          type: string
+                          minLength: 1
+                          maxLength: 253
+                  inherit:
+                    type: boolean
+              codingCli:
+                type: array
+                maxItems: 3
+                items:
+                  type: object
+                  required:
+                  - cli
+                  properties:
+                    cli:
+                      type: string
+                      enum:
+                      - qwen-code
+                      - opencode
+                      - qoder
+                    entries:
+                      type: array
+                      maxItems: 200
+                      items:
+                        type: object
+                        required:
+                        - provider
+                        - model
+                        properties:
+                          provider:
+                            type: string
+                            minLength: 1
+                            maxLength: 253
+                          model:
+                            type: string
+                            minLength: 1
+                            maxLength: 253
+                    inherit:
+                      type: boolean
+    additionalPrinterColumns:
+    - name: Age
+      type: date
+      jsonPath: .metadata.creationTimestamp
+  scope: Namespaced
+  names:
+    plural: modelaccesstables
+    singular: modelaccesstable
+    kind: ModelAccessTable
+    shortNames:
+    - mat
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: teams.agentteams.io
+  annotations:
+    argocd.argoproj.io/sync-wave: '-1'
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
+spec:
+  group: agentteams.io
+  versions:
+  - name: v1beta1
+    served: true
+    storage: true
+    schema:
+      openAPIV3Schema:
+        type: object
+        properties:
+          spec:
+            type: object
+            required:
+            - workerMembers
+            properties:
+              githubRepository:
+                type: string
+                maxLength: 256
+                pattern: ^[A-Za-z0-9][A-Za-z0-9_.-]*/[A-Za-z0-9_.-]+$
+              leaderResponsibilities:
+                type: string
+                maxLength: 4000
+              teamName:
+                type: string
+              workerMembers:
+                type: array
+                minItems: 1
+                maxItems: 128
+                x-kubernetes-validations:
+                - rule: self.filter(m, m.role == 'team_leader').size() == 1
+                  message: workerMembers must contain exactly one team_leader
+                items:
+                  type: object
+                  required:
+                  - name
+                  - role
+                  properties:
+                    name:
+                      type: string
+                    role:
+                      type: string
+                      enum:
+                      - team_leader
+                      - worker
+              peerMentions:
+                type: boolean
+              allowLeaderPromptEdit:
+                type: boolean
+              channelPolicy:
+                type: object
+                properties:
+                  groupAllowExtra:
+                    type: array
+                    items:
+                      type: string
+                  groupDenyExtra:
+                    type: array
+                    items:
+                      type: string
+                  dmAllowExtra:
+                    type: array
+                    items:
+                      type: string
+                  dmDenyExtra:
+                    type: array
+                    items:
+                      type: string
+              heartbeatEvery:
+                type: string
+              subagentModel:
+                type: string
+              llmStreamFirstContentTimeout:
+                type: string
+              llmStreamIdleTimeout:
+                type: string
+              llmMaxRetries:
+                type: string
+              llmBackoffBase:
+                type: string
+              llmBackoffCap:
+                type: string
+              llmMaxConcurrent:
+                type: string
+              llmMaxQpm:
+                type: string
+              llmRateLimitPause:
+                type: string
+              llmRateLimitJitter:
+                type: string
+              llmAcquireTimeout:
+                type: string
+              admin:
+                type: object
+                properties:
+                  name:
+                    type: string
+                  matrixUserId:
+                    type: string
+              humanMembers:
+                type: array
+                items:
+                  type: object
+                  required:
+                  - name
+                  properties:
+                    name:
+                      type: string
+                    matrixUserId:
+                      type: string
+                    role:
+                      type: string
+                      enum:
+                      - coordinator
+                      - member
+          status:
+            type: object
+            properties:
+              phase:
+                type: string
+                enum:
+                - Pending
+                - Active
+                - Degraded
+                - Failed
+              teamRoomID:
+                type: string
+              leaderDMRoomID:
+                type: string
+              assistantRecipient:
+                type: string
+              leaderReady:
+                type: boolean
+              readyWorkers:
+                type: integer
+              totalWorkers:
+                type: integer
+              message:
+                type: string
+              members:
+                type: array
+                items:
+                  type: object
+                  required:
+                  - name
+                  properties:
+                    name:
+                      type: string
+                    runtimeName:
+                      type: string
+                    role:
+                      type: string
+                      enum:
+                      - team_leader
+                      - worker
+                    roomID:
+                      type: string
+                    matrixUserID:
+                      type: string
+                    specHash:
+                      type: string
+                    observed:
+                      type: boolean
+                    ready:
+                      type: boolean
+                    phase:
+                      type: string
+                      enum:
+                      - Pending
+                      - Starting
+                      - Running
+                      - Updating
+                      - Stopping
+                      - Sleeping
+                      - Stopped
+                      - Failed
+                    containerState:
+                      type: string
+                    message:
+                      type: string
+                    lastActiveAt:
+                      type: string
+                      format: date-time
+                    agentStatus:
+                      type: string
+                    lastFinishAt:
+                      type: string
+                      format: date-time
+                    lastHeartbeat:
+                      type: string
+                      format: date-time
+                    exposedPorts:
+                      type: array
+                      items:
+                        type: object
+                        required:
+                        - port
+                        - domain
+                        properties:
+                          port:
+                            type: integer
+                          domain:
+                            type: string
+    subresources:
+      status: {}
+    additionalPrinterColumns:
+    - name: Leader Ready
+      type: boolean
+      jsonPath: .status.leaderReady
+    - name: Workers
+      type: integer
+      jsonPath: .status.totalWorkers
+    - name: Ready
+      type: integer
+      jsonPath: .status.readyWorkers
+    - name: Phase
+      type: string
+      jsonPath: .status.phase
+    - name: Age
+      type: date
+      jsonPath: .metadata.creationTimestamp
+  scope: Namespaced
+  names:
+    plural: teams
+    singular: team
+    kind: Team
+    shortNames:
+    - tm
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: workers.agentteams.io
+  annotations:
+    argocd.argoproj.io/sync-wave: '-1'
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
+spec:
+  group: agentteams.io
+  versions:
+  - name: v1beta1
+    served: true
+    storage: true
+    schema:
+      openAPIV3Schema:
+        type: object
+        properties:
+          spec:
+            type: object
+            required:
+            - model
+            properties:
+              model:
+                type: string
+              nativeModel:
+                type: string
+                maxLength: 96
+                pattern: ^([a-z0-9][a-z0-9._-]*)?$
+              nativeEffort:
+                type: string
+                enum:
+                - ''
+                - low
+                - medium
+                - high
+                - xhigh
+                - max
+                - ultra
+                - persistent
+              modelProvider:
+                type: string
+              llmHeartbeatEnabled:
+                type: boolean
+              subagentModel:
+                type: string
+              llmStreamFirstContentTimeout:
+                type: string
+              llmStreamIdleTimeout:
+                type: string
+              llmMaxRetries:
+                type: string
+              llmBackoffBase:
+                type: string
+              llmBackoffCap:
+                type: string
+              llmMaxConcurrent:
+                type: string
+              llmMaxQpm:
+                type: string
+              llmRateLimitPause:
+                type: string
+              llmRateLimitJitter:
+                type: string
+              llmAcquireTimeout:
+                type: string
+              subscription:
+                type: string
+                enum:
+                - chatgpt
+                - google-ai
+                - qoder
+              runtime:
+                type: string
+                enum:
+                - openclaw
+                - copaw
+                - hermes
+                - qwenpaw
+                - deepseek-harness
+                - openhuman
+                - codex
+                - opencode
+                - claudecode
+                - antigravity
+                - codex-chatgpt
+                - qwenpaw-chatgpt
+                - deepseek-harness-chatgpt
+                - qoder
+                - qoder-subscription
+              image:
+                type: string
+              workerName:
+                type: string
+              identity:
+                type: string
+              soul:
+                type: string
+              agents:
+                type: string
+              skills:
+                type: array
+                items:
+                  type: string
+                  not:
+                    pattern: ^nacos://
+              remoteSkills:
+                type: array
+                items:
+                  type: object
+                  required:
+                  - source
+                  - skills
+                  properties:
+                    source:
+                      type: string
+                      pattern: ^nacos://[^/]+/[^/?#]+$
+                    authType:
+                      type: string
+                      enum:
+                      - sts-agentteams
+                      - nacos
+                      - none
+                    skills:
+                      type: array
+                      minItems: 1
+                      items:
+                        type: object
+                        required:
+                        - name
+                        properties:
+                          name:
+                            type: string
+                          version:
+                            type: string
+                          label:
+                            type: string
+              approvalMode:
+                type: string
+                enum:
+                - ask
+                - allow
+              mcpServers:
+                type: array
+                items:
+                  type: object
+                  required:
+                  - name
+                  - url
+                  properties:
+                    approvals:
+                      type: object
+                      required:
+                      - tools
+                      - mode
+                      properties:
+                        tools:
+                          type: string
+                          enum:
+                          - '*'
+                        mode:
+                          type: string
+                          enum:
+                          - ask
+                          - allow
+                    name:
+                      type: string
+                    url:
+                      type: string
+                    transport:
+                      type: string
+                      enum:
+                      - http
+                      - sse
+                      default: http
+              package:
+                type: string
+              expose:
+                type: array
+                items:
+                  type: object
+                  required:
+                  - port
+                  properties:
+                    port:
+                      type: integer
+                    protocol:
+                      type: string
+                      enum:
+                      - http
+                      - grpc
+                      default: http
+              channelPolicy:
+                type: object
+                properties:
+                  groupAllowExtra:
+                    type: array
+                    items:
+                      type: string
+                  groupDenyExtra:
+                    type: array
+                    items:
+                      type: string
+                  dmAllowExtra:
+                    type: array
+                    items:
+                      type: string
+                  dmDenyExtra:
+                    type: array
+                    items:
+                      type: string
+              channels:
+                type: object
+                properties:
+                  dingtalk:
+                    type: object
+                    required:
+                    - enabled
+                    properties:
+                      enabled:
+                        type: boolean
+                      clientId:
+                        type: string
+                      clientSecret:
+                        type: string
+                      robotCode:
+                        type: string
+                      showThinking:
+                        type: boolean
+                      showToolCalls:
+                        type: boolean
+                      streamingEnabled:
+                        type: boolean
+                      messageType:
+                        type: string
+                        enum:
+                        - markdown
+                        - card
+                      cardTemplateId:
+                        type: string
+                  matrix:
+                    type: object
+                    properties:
+                      showThinking:
+                        type: boolean
+                      showToolCalls:
+                        type: boolean
+              containerManaged:
+                type: boolean
+              resources:
+                type: object
+                properties:
+                  requests:
+                    type: object
+                    properties:
+                      cpu:
+                        type: string
+                      memory:
+                        type: string
+                  limits:
+                    type: object
+                    properties:
+                      cpu:
+                        type: string
+                      memory:
+                        type: string
+              idleTimeout:
+                type: string
+              state:
+                type: string
+                enum:
+                - Running
+                - Sleeping
+                - Stopped
+              deployMode:
+                type: string
+                enum:
+                - Local
+                - Edge
+              serviceEnabled:
+                type: boolean
+              backendRuntime:
+                type: string
+                enum:
+                - pod
+              labels:
+                type: object
+                additionalProperties:
+                  type: string
+              secureEnvRevision:
+                type: string
+                pattern: ^[0-9a-f]{32}$
+              env:
+                type: object
+                additionalProperties:
+                  type: string
+              agentIdentity:
+                type: object
+                properties:
+                  workloadIdentityName:
+                    type: string
+              credentialBindings:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    credentialRef:
+                      type: object
+                      properties:
+                        tokenVaultName:
+                          type: string
+                        apiKeyCredentialProviderName:
+                          type: string
+                    toolWhitelist:
+                      type: array
+                      items:
+                        type: string
+              accessEntries:
+                type: array
+                items:
+                  type: object
+                  required:
+                  - service
+                  properties:
+                    service:
+                      type: string
+                      enum:
+                      - object-storage
+                      - ai-gateway
+                      - ai-registry
+                      - schedulerx3
+                    permissions:
+                      type: array
+                      items:
+                        type: string
+                        enum:
+                        - read
+                        - write
+                        - list
+                        - delete
+                    scope:
+                      type: object
+                      x-kubernetes-preserve-unknown-fields: true
+              volumes:
+                type: array
+                items:
+                  type: object
+                  required:
+                  - name
+                  - type
+                  properties:
+                    name:
+                      type: string
+                    type:
+                      type: string
+                    oss:
+                      type: object
+                      properties:
+                        bucket:
+                          type: string
+                        endpoint:
+                          type: string
+                        auth:
+                          type: object
+                          properties:
+                            type:
+                              type: string
+                            rrsa:
+                              type: object
+                              properties:
+                                roleName:
+                                  type: string
+                                roleArn:
+                                  type: string
+                            accessKey:
+                              type: object
+                              properties:
+                                secretRef:
+                                  type: object
+                                  properties:
+                                    name:
+                                      type: string
+                                    namespace:
+                                      type: string
+              mounts:
+                type: array
+                items:
+                  type: object
+                  required:
+                  - name
+                  - volumeRef
+                  - mountPath
+                  properties:
+                    name:
+                      type: string
+                    volumeRef:
+                      type: string
+                    subPath:
+                      type: string
+                    mountPath:
+                      type: string
+                    readOnly:
+                      type: boolean
+          status:
+            type: object
+            properties:
+              retryingGeneration:
+                type: integer
+                format: int64
+              observedGeneration:
+                type: integer
+                format: int64
+              specHash:
+                type: string
+              phase:
+                type: string
+                enum:
+                - Pending
+                - Starting
+                - Running
+                - Updating
+                - Stopping
+                - Sleeping
+                - Stopped
+                - Failed
+              matrixUserID:
+                type: string
+              roomID:
+                type: string
+              containerState:
+                type: string
+              deployMode:
+                type: string
+              lastHeartbeat:
+                type: string
+                format: date-time
+              autonomousChecksReportedAt:
+                type: string
+              lastWakeAt:
+                type: string
+                format: date-time
+              lastActiveAt:
+                type: string
+                format: date-time
+              agentStatus:
+                type: string
+              skillHotReloadBaseHash:
+                type: string
+              skillHotReloadSpecHash:
+                type: string
+              skillWarnings:
+                type: array
+                items:
+                  type: string
+              runningTaskCount:
+                type: integer
+              lastRunAt:
+                type: string
+                format: date-time
+              lastFinishAt:
+                type: string
+                format: date-time
+              message:
+                type: string
+              exposedPorts:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    port:
+                      type: integer
+                    domain:
+                      type: string
+              backendRuntime:
+                type: string
+    subresources:
+      status: {}
+    additionalPrinterColumns:
+    - name: Model
+      type: string
+      jsonPath: .spec.model
+    - name: Phase
+      type: string
+      jsonPath: .status.phase
+    - name: Runtime
+      type: string
+      jsonPath: .spec.runtime
+    - name: Age
+      type: date
+      jsonPath: .metadata.creationTimestamp
+  scope: Namespaced
+  names:
+    plural: workers
+    singular: worker
+    kind: Worker
+    shortNames:
+    - wk
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  annotations:
+    helm.sh/resource-policy: keep
+    argocd.argoproj.io/sync-wave: '-1'
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
+  name: wasmplugins.extensions.higress.io
+spec:
+  group: extensions.higress.io
+  names:
+    categories:
+    - higress-io
+    - extensions-higress-io
+    kind: WasmPlugin
+    listKind: WasmPluginList
+    plural: wasmplugins
+    singular: wasmplugin
+  scope: Namespaced
+  versions:
+  - additionalPrinterColumns:
+    - jsonPath: .metadata.creationTimestamp
+      name: Age
+      type: date
+    name: v1alpha1
+    schema:
+      openAPIV3Schema:
+        properties:
+          spec:
+            properties:
+              defaultConfig:
+                type: object
+                x-kubernetes-preserve-unknown-fields: true
+              defaultConfigDisable:
+                type: boolean
+              failStrategy:
+                enum:
+                - FAIL_CLOSE
+                - FAIL_OPEN
+                type: string
+              imagePullPolicy:
+                enum:
+                - UNSPECIFIED_POLICY
+                - IfNotPresent
+                - Always
+                type: string
+              imagePullSecret:
+                type: string
+              matchRules:
+                items:
+                  properties:
+                    config:
+                      type: object
+                      x-kubernetes-preserve-unknown-fields: true
+                    configDisable:
+                      type: boolean
+                    domain:
+                      items:
+                        type: string
+                      type: array
+                    ingress:
+                      items:
+                        type: string
+                      type: array
+                    routeType:
+                      enum:
+                      - HTTP
+                      - GRPC
+                      type: string
+                    service:
+                      items:
+                        type: string
+                      type: array
+                  type: object
+                type: array
+              phase:
+                enum:
+                - UNSPECIFIED_PHASE
+                - AUTHN
+                - AUTHZ
+                - STATS
+                type: string
+              pluginConfig:
+                type: object
+                x-kubernetes-preserve-unknown-fields: true
+              pluginName:
+                type: string
+              priority:
+                nullable: true
+                type: integer
+              sha256:
+                type: string
+              url:
+                type: string
+              verificationKey:
+                type: string
+              vmConfig:
+                properties:
+                  env:
+                    items:
+                      properties:
+                        name:
+                          type: string
+                        value:
+                          type: string
+                        valueFrom:
+                          enum:
+                          - INLINE
+                          - HOST
+                          type: string
+                      type: object
+                    type: array
+                type: object
+            type: object
+          status:
+            type: object
+            x-kubernetes-preserve-unknown-fields: true
+        type: object
+    served: true
+    storage: true
+    subresources:
+      status: {}
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  annotations:
+    helm.sh/resource-policy: keep
+    argocd.argoproj.io/sync-wave: '-1'
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
+  name: http2rpcs.networking.higress.io
+spec:
+  group: networking.higress.io
+  names:
+    categories:
+    - higress-io
+    kind: Http2Rpc
+    listKind: Http2RpcList
+    plural: http2rpcs
+    singular: http2rpc
+  scope: Namespaced
+  versions:
+  - name: v1
+    schema:
+      openAPIV3Schema:
+        properties:
+          spec:
+            oneOf:
+            - not:
+                anyOf:
+                - required:
+                  - dubbo
+                - required:
+                  - grpc
+            - required:
+              - dubbo
+            - required:
+              - grpc
+            properties:
+              dubbo:
+                properties:
+                  group:
+                    type: string
+                  methods:
+                    items:
+                      properties:
+                        headersAttach:
+                          type: string
+                        httpMethods:
+                          items:
+                            type: string
+                          type: array
+                        httpPath:
+                          type: string
+                        paramFromEntireBody:
+                          properties:
+                            paramType:
+                              type: string
+                          type: object
+                        params:
+                          items:
+                            properties:
+                              paramKey:
+                                type: string
+                              paramSource:
+                                type: string
+                              paramType:
+                                type: string
+                            type: object
+                          type: array
+                        serviceMethod:
+                          type: string
+                      type: object
+                    type: array
+                  service:
+                    type: string
+                  version:
+                    type: string
+                type: object
+              grpc:
+                type: object
+            type: object
+          status:
+            type: object
+            x-kubernetes-preserve-unknown-fields: true
+        type: object
+    served: true
+    storage: true
+    subresources:
+      status: {}
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  annotations:
+    helm.sh/resource-policy: keep
+    argocd.argoproj.io/sync-wave: '-1'
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
+  name: mcpbridges.networking.higress.io
+spec:
+  group: networking.higress.io
+  names:
+    categories:
+    - higress-io
+    kind: McpBridge
+    listKind: McpBridgeList
+    plural: mcpbridges
+    singular: mcpbridge
+  scope: Namespaced
+  versions:
+  - name: v1
+    schema:
+      openAPIV3Schema:
+        properties:
+          spec:
+            properties:
+              proxies:
+                items:
+                  properties:
+                    connectTimeout:
+                      type: integer
+                    listenerPort:
+                      type: integer
+                    name:
+                      type: string
+                    serverAddress:
+                      type: string
+                    serverPort:
+                      type: integer
+                    type:
+                      type: string
+                  type: object
+                type: array
+              registries:
+                items:
+                  properties:
+                    allowMcpServers:
+                      items:
+                        type: string
+                      type: array
+                    authSecretName:
+                      type: string
+                    consulDatacenter:
+                      type: string
+                    consulNamespace:
+                      type: string
+                    consulRefreshInterval:
+                      format: int64
+                      type: integer
+                    consulServiceTag:
+                      type: string
+                    domain:
+                      type: string
+                    enableMCPServer:
+                      type: boolean
+                    enableScopeMcpServers:
+                      type: boolean
+                    mcpServerBaseUrl:
+                      type: string
+                    mcpServerExportDomains:
+                      items:
+                        type: string
+                      type: array
+                    metadata:
+                      additionalProperties:
+                        properties:
+                          innerMap:
+                            additionalProperties:
+                              type: string
+                            type: object
+                        type: object
+                      type: object
+                    nacosAccessKey:
+                      type: string
+                    nacosAddressServer:
+                      type: string
+                    nacosGroups:
+                      items:
+                        type: string
+                      type: array
+                    nacosNamespace:
+                      type: string
+                    nacosNamespaceId:
+                      type: string
+                    nacosRefreshInterval:
+                      format: int64
+                      type: integer
+                    nacosTimeout:
+                      format: int64
+                      type: integer
+                    nacosSecretKey:
+                      type: string
+                    name:
+                      type: string
+                    port:
+                      type: integer
+                    protocol:
+                      type: string
+                    proxyName:
+                      type: string
+                    sni:
+                      type: string
+                    type:
+                      type: string
+                    vport:
+                      properties:
+                        default:
+                          type: integer
+                        services:
+                          items:
+                            properties:
+                              name:
+                                type: string
+                              value:
+                                type: integer
+                            type: object
+                          type: array
+                      type: object
+                    zkServicesPath:
+                      items:
+                        type: string
+                      type: array
+                  type: object
+                type: array
+            type: object
+          status:
+            type: object
+            x-kubernetes-preserve-unknown-fields: true
+        type: object
+    served: true
+    storage: true
+    subresources:
+      status: {}
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  annotations:
+    helm.sh/resource-policy: keep
+    argocd.argoproj.io/sync-wave: '-1'
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
+  name: envoyfilters.networking.istio.io
+spec:
+  group: networking.istio.io
+  names:
+    categories:
+    - istio-io
+    - networking-istio-io
+    kind: EnvoyFilter
+    listKind: EnvoyFilterList
+    plural: envoyfilters
+    singular: envoyfilter
+  scope: Namespaced
+  versions:
+  - name: v1alpha3
+    schema:
+      openAPIV3Schema:
+        properties:
+          spec:
+            properties:
+              configPatches:
+                items:
+                  properties:
+                    applyTo:
+                      enum:
+                      - INVALID
+                      - LISTENER
+                      - FILTER_CHAIN
+                      - NETWORK_FILTER
+                      - HTTP_FILTER
+                      - ROUTE_CONFIGURATION
+                      - VIRTUAL_HOST
+                      - HTTP_ROUTE
+                      - CLUSTER
+                      - EXTENSION_CONFIG
+                      - BOOTSTRAP
+                      - LISTENER_FILTER
+                      type: string
+                    match:
+                      oneOf:
+                      - not:
+                          anyOf:
+                          - required:
+                            - listener
+                          - required:
+                            - routeConfiguration
+                          - required:
+                            - cluster
+                      - required:
+                        - listener
+                      - required:
+                        - routeConfiguration
+                      - required:
+                        - cluster
+                      properties:
+                        cluster:
+                          properties:
+                            name:
+                              type: string
+                            portNumber:
+                              type: integer
+                            service:
+                              type: string
+                            subset:
+                              type: string
+                          type: object
+                        context:
+                          enum:
+                          - ANY
+                          - SIDECAR_INBOUND
+                          - SIDECAR_OUTBOUND
+                          - GATEWAY
+                          type: string
+                        listener:
+                          properties:
+                            filterChain:
+                              properties:
+                                applicationProtocols:
+                                  type: string
+                                destinationPort:
+                                  type: integer
+                                filter:
+                                  properties:
+                                    name:
+                                      type: string
+                                    subFilter:
+                                      properties:
+                                        name:
+                                          type: string
+                                      type: object
+                                  type: object
+                                name:
+                                  type: string
+                                sni:
+                                  type: string
+                                transportProtocol:
+                                  type: string
+                              type: object
+                            listenerFilter:
+                              type: string
+                            name:
+                              type: string
+                            portName:
+                              type: string
+                            portNumber:
+                              type: integer
+                          type: object
+                        proxy:
+                          properties:
+                            metadata:
+                              additionalProperties:
+                                type: string
+                              type: object
+                            proxyVersion:
+                              type: string
+                          type: object
+                        routeConfiguration:
+                          properties:
+                            gateway:
+                              type: string
+                            name:
+                              type: string
+                            portName:
+                              type: string
+                            portNumber:
+                              type: integer
+                            vhost:
+                              properties:
+                                name:
+                                  type: string
+                                route:
+                                  properties:
+                                    action:
+                                      enum:
+                                      - ANY
+                                      - ROUTE
+                                      - REDIRECT
+                                      - DIRECT_RESPONSE
+                                      type: string
+                                    name:
+                                      type: string
+                                  type: object
+                              type: object
+                          type: object
+                      type: object
+                    patch:
+                      properties:
+                        filterClass:
+                          enum:
+                          - UNSPECIFIED
+                          - AUTHN
+                          - AUTHZ
+                          - STATS
+                          type: string
+                        operation:
+                          enum:
+                          - INVALID
+                          - MERGE
+                          - ADD
+                          - REMOVE
+                          - INSERT_BEFORE
+                          - INSERT_AFTER
+                          - INSERT_FIRST
+                          - REPLACE
+                          type: string
+                        value:
+                          type: object
+                          x-kubernetes-preserve-unknown-fields: true
+                      type: object
+                  type: object
+                type: array
+              priority:
+                format: int32
+                type: integer
+              wasmPhase:
+                enum:
+                - UNSPECIFIED_PHASE
+                - AUTHN
+                - AUTHZ
+                - STATS
+                type: string
+              wasmPriority:
+                format: int32
+                type: integer
+              workloadSelector:
+                properties:
+                  labels:
+                    additionalProperties:
+                      type: string
+                    type: object
+                type: object
+            type: object
+          status:
+            type: object
+            x-kubernetes-preserve-unknown-fields: true
+        type: object
+    served: true
+    storage: true
+    subresources:
+      status: {}
