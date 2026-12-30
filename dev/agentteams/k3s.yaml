@@ -22,6 +22,16 @@ metadata:
 apiVersion: v1
 kind: ServiceAccount
 metadata:
+  name: agentteams-admin
+  namespace: agentteams-system
+  labels:
+    app.kubernetes.io/name: agentteams
+    app.kubernetes.io/instance: agentteams
+    app.kubernetes.io/component: admin
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
   name: higress-console
   namespace: agentteams-system
   labels:
@@ -1903,6 +1913,7 @@ spec:
         app.kubernetes.io/instance: agentteams
         app.kubernetes.io/component: dashboard
     spec:
+      serviceAccountName: agentteams-admin
       automountServiceAccountToken: false
       containers:
       - name: dashboard
@@ -1950,6 +1961,21 @@ spec:
           value: http://higress-console.agentteams-system.svc.cluster.local:8080
         - name: AGENTTEAMS_AI_GATEWAY_ADMIN_ALLOWED_HOSTS
           value: higress-console.agentteams-system.svc.cluster.local
+        - name: AGENTTEAMS_AUTH_TOKEN_FILE
+          value: /var/run/secrets/agentteams/token
+        volumeMounts:
+        - name: admin-token
+          mountPath: /var/run/secrets/agentteams
+          readOnly: true
+      volumes:
+      - name: admin-token
+        projected:
+          defaultMode: 420
+          sources:
+          - serviceAccountToken:
+              audience: agentteams-controller
+              expirationSeconds: 3600
+              path: token
 ---
 apiVersion: apps/v1
 kind: StatefulSet
